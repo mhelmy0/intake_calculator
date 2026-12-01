@@ -63,7 +63,7 @@ const AREAS = [
     ["pipes", "Pipe schedules", "soon"], ["membranes", "Membranes", "soon"], ["chemicals", "Chemicals", "soon"]] },
   { id: "tools", label: "Tools", items: [
     ["velocity", "Line velocity", "live", L("tools", "velocity")], ["fluid", "Fluid properties", "live", L("tools", "fluid")],
-    ["pipeline", "Pipeline design", "live", L("pipeline")], ["pdf", "PDF toolkit", "live", L("pdftools")], ["converter", "Unit converter", "soon"], ["osmotic", "Osmotic pressure", "soon"]] },
+    ["pipeline", "Pipeline design", "live", L("pipeline")], ["pdf", "PDF toolkit", "live", L("pdftools")], ["automations", "Automations", "live", L("automate")], ["converter", "Unit converter", "soon"], ["osmotic", "Osmotic pressure", "soon"]] },
   { id: "admin", label: "Admin", items: [
     ["users", "Users & roles", "live", Object.assign(L("libraries", "users"), { minRole: "admin" })],
     ["projects", "Projects", "soon"], ["settings", "Settings", "soon"]] }

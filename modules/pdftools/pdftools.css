@@ -27,3 +27,5 @@
 .pdf-status { min-height: 18px; font-size: 13px; color: var(--color-neutral-700); margin: 0; }
 .pdf-status.error { color: var(--color-text); font-weight: 600; }
 .pdf-status.ok { color: var(--color-accent-800); }
+.pdf-opt { display: flex; flex-direction: column; gap: 3px; font-size: 11px; color: var(--color-neutral-700); }
+.pdf-opt .input { min-height: 36px; padding: 4px 8px; font-size: 13px; }

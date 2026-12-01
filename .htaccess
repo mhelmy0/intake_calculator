@@ -1,0 +1,7 @@
+# Always revalidate the app's own files, so an update shows up on the next normal reload
+# (unchanged files still come from the browser cache via ETag / 304 — no extra download).
+<IfModule mod_headers.c>
+  <FilesMatch "\.(html?|js|css|json|csv)$">
+    Header set Cache-Control "no-cache"
+  </FilesMatch>
+</IfModule>

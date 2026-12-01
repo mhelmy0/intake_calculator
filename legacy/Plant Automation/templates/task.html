@@ -1,0 +1,47 @@
+{% extends "base.html" %}
+{% block title %}{{ task.name }}{% endblock %}
+{% block content %}
+<a class="back" href="{{ url_for('index') }}">&larr; All tasks</a>
+<h1>{{ task.name }}</h1>
+<p class="muted">{{ task.description }}</p>
+
+<form method="post" action="{{ url_for('task_run', task_id=task.id) }}" class="task-form">
+  {% for field in task.fields %}
+  <div class="field {% if field.type == 'checkbox' %}field-checkbox{% endif %}">
+    {% if field.type == 'checkbox' %}
+      <label>
+        <input type="checkbox" id="{{ field.key }}" name="{{ field.key }}"
+          {% if values.get(field.key) %}checked{% endif %}>
+        {{ field.label }}
+      </label>
+    {% else %}
+      <label for="{{ field.key }}">{{ field.label }}</label>
+      <input type="text" id="{{ field.key }}" name="{{ field.key }}"
+        placeholder="{{ field.get('placeholder', '') }}"
+        value="{{ values.get(field.key, field.get('default', '')) }}">
+    {% endif %}
+  </div>
+  {% endfor %}
+  <button type="submit">Run</button>
+</form>
+
+{% if error %}
+<div class="result result-error">
+  <h3>Error</h3>
+  <pre>{{ error }}</pre>
+</div>
+{% endif %}
+
+{% if result %}
+<div class="result result-success">
+  <h3>Done - filled {{ result.filled }}, skipped {{ result.skipped }}, errors {{ result.errors }}</h3>
+</div>
+{% endif %}
+
+{% if log %}
+<div class="log">
+  <h3>Log</h3>
+  <pre>{{ log|join('\n') }}</pre>
+</div>
+{% endif %}
+{% endblock %}

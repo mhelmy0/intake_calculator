@@ -13,7 +13,7 @@ function app_config(): array {
         // ROCALC_CONFIG lets tests / CLI point at another config (e.g. a test database)
         $file = getenv('ROCALC_CONFIG') ?: APP_ROOT . '/config/config.local.php';
         if (!is_file($file)) {
-            throw new RuntimeException('Missing config/config.local.php — copy config/config.sample.php');
+            throw new RuntimeException('Config file not found: ' . $file . (getenv('ROCALC_CONFIG') ? ' (set by ROCALC_CONFIG)' : ' — copy config/config.sample.php to config/config.local.php'));
         }
         $cfg = require $file;
     }

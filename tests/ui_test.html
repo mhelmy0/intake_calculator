@@ -7,7 +7,7 @@
 const out = []; let fails = 0;
 const ok = (n, c, d = "") => { if (!c) fails++; out.push(`${c ? "PASS" : "FAIL"}  ${n}${c ? "" : "  -> " + d}`); };
 const sleep = ms => new Promise(r => setTimeout(r, ms));
-try { localStorage.removeItem("rocalc.intake.draft"); localStorage.removeItem("rocalc.pipeline.draft"); localStorage.removeItem("rocalc.buoyancy.draft"); localStorage.removeItem("rocalc.bom.prefs"); localStorage.removeItem("rocalc.pretreat.draft"); localStorage.setItem("roshell.prefs", "{}"); sessionStorage.clear(); } catch (e) {}
+try { localStorage.removeItem("rocalc.intake.draft"); localStorage.removeItem("rocalc.pipeline.draft"); localStorage.removeItem("rocalc.buoyancy.draft"); localStorage.removeItem("rocalc.bom.prefs"); localStorage.removeItem("rocalc.pretreat.draft"); localStorage.removeItem("rocalc.automate.runs"); localStorage.removeItem("rocalc.automate.params"); localStorage.setItem("roshell.prefs", "{}"); sessionStorage.clear(); } catch (e) {}
 const frame = document.getElementById("app");
 frame.src = "../index.html#/intake/sizing";
 frame.addEventListener("load", async () => {
@@ -289,6 +289,67 @@ frame.addEventListener("load", async () => {
     ok("pdf: CRC-32 reference value", PA2.crc32(new TextEncoder().encode("123456789")) === 0xCBF43926);
     PR2.querySelector(".pdf-select").click(); await sleep(50);
     ok("pdf: selecting a page updates the page line", /1 selected/.test(pm._ctx.meta.textContent), pm._ctx.meta.textContent);
+    { // images → pages, EXIF orientation, compression (own scope)
+    const noise = (w, h) => { const c = D.createElement("canvas"); c.width = w; c.height = h; const g = c.getContext("2d"), id = g.createImageData(w, h);
+      for (let i = 0; i < id.data.length; i += 4) { const v = (i / 4) % w < w / 2 ? 200 : Math.random() * 255; id.data[i] = v; id.data[i + 1] = (v * 7) % 255; id.data[i + 2] = 255 - v; id.data[i + 3] = 255; } g.putImageData(id, 0, 0); return c; };
+    const toBytes = (c, type, q) => new Promise(r => c.toBlob(async b => r(new W.Uint8Array(await b.arrayBuffer())), type, q));
+    const png = await toBytes(noise(800, 600), "image/png"), jpgRaw = await toBytes(noise(300, 200), "image/jpeg", 0.9);
+    // insert an EXIF APP1 segment with Orientation = 6 (rotate 90° clockwise) after the SOI marker
+    const exif = [0xFF, 0xE1, 0x00, 0x22, 0x45, 0x78, 0x69, 0x66, 0, 0, 0x49, 0x49, 0x2A, 0, 8, 0, 0, 0, 1, 0, 0x12, 0x01, 3, 0, 1, 0, 0, 0, 6, 0, 0, 0, 0, 0, 0, 0];
+    const jpgRot = new W.Uint8Array(jpgRaw.length + exif.length); jpgRot.set(jpgRaw.subarray(0, 2)); jpgRot.set(exif, 2); jpgRot.set(jpgRaw.subarray(2), 2 + exif.length);
+    ok("pdf: EXIF orientation read from a JPEG", PA2.jpegOrientation(jpgRot) === 6 && PA2.jpegOrientation(jpgRaw) === 1);
+    const nImgBefore = PA2.pages().length;
+    await PA2.addFiles([new W.File([png], "chart.png", { type: "image/png" }), new W.File([jpgRot], "phone.jpg", { type: "image/jpeg" })]);
+    const imgPages = PA2.pages().slice(nImgBefore);
+    ok("pdf: two images added as pages", imgPages.length === 2 && /image/.test(PR2.querySelector(`.pdf-card[data-uid="${imgPages[0].uid}"] .pdf-meta`).textContent));
+    const phone = PA2.sources().find(s => s.name === "phone.jpg");
+    ok("pdf: phone photo turned upright (300 × 200 with orientation 6 → 200 × 300)", phone.w === 200 && phone.h === 300, `${phone.w} × ${phone.h}`);
+    const a4 = await PDFLib.PDFDocument.load(await PA2.buildPdf(imgPages, "a4"));
+    ok("pdf: landscape image → A4 landscape page, portrait → A4 portrait", Math.round(a4.getPage(0).getWidth()) === 842 && Math.round(a4.getPage(0).getHeight()) === 595 && Math.round(a4.getPage(1).getWidth()) === 595, a4.getPages().map(p => Math.round(p.getWidth()) + "×" + Math.round(p.getHeight())).join(" "));
+    const own = await PDFLib.PDFDocument.load(await PA2.buildPdf([imgPages[0]], "image"));
+    ok("pdf: 'image size' mode = pixels at 150 dpi", Math.round(own.getPage(0).getWidth()) === 384 && Math.round(own.getPage(0).getHeight()) === 288);
+    // a PDF with one big JPEG and one big PNG (Flate) image
+    const big = await PDFLib.PDFDocument.create();
+    const bj = await big.embedJpg(await toBytes(noise(2400, 1800), "image/jpeg", 0.95)), bp = await big.embedPng(await toBytes(noise(1600, 1200), "image/png"));
+    big.addPage(W.Array.of(842, 595)).drawImage(bj, { x: 0, y: 0, width: 842, height: 595 });
+    big.addPage(W.Array.of(842, 595)).drawImage(bp, { x: 0, y: 0, width: 842, height: 595 });
+    big.addPage(W.Array.of(595, 842)).drawText("text page", { x: 50, y: 700, size: 24 });
+    const bigBytes = await big.save();
+    const strong = await PA2.compress(bigBytes, "strong");
+    const sDoc = await PDFLib.PDFDocument.load(strong.bytes);
+    let maxW = 0; for (const [, o] of sDoc.context.enumerateIndirectObjects()) { if (o.dict && o.dict.get(PDFLib.PDFName.of("Subtype")) === PDFLib.PDFName.of("Image")) maxW = Math.max(maxW, sDoc.context.lookup(o.dict.get(PDFLib.PDFName.of("Width"))).asNumber()); }
+    ok("pdf: strong compression re-encodes JPEG + PNG images ≤ 1400 px, file smaller", strong.after < strong.before * 0.8 && /2 images/.test(strong.note) && maxW <= 1400 && sDoc.getPageCount() === 3, `${strong.before} → ${strong.after}, ${strong.note}, max width ${maxW}`);
+    const pdfjs = await W.RO.pdftoolsLibs();
+    const rd = await pdfjs.getDocument({ data: strong.bytes.slice(), isEvalSupported: false }).promise;
+    const pg2 = await rd.getPage(2), vp2 = pg2.getViewport({ scale: 0.2 }), cv = D.createElement("canvas"); cv.width = vp2.width; cv.height = vp2.height;
+    await pg2.render({ canvasContext: cv.getContext("2d"), viewport: vp2 }).promise;
+    const px = cv.getContext("2d").getImageData(Math.floor(cv.width / 4), Math.floor(cv.height / 2), 1, 1).data;
+    ok("pdf: compressed file still renders (re-encoded PNG page shows its image)", rd.numPages === 3 && Math.abs(px[0] - 200) < 40, Array.from(px).join(","));
+    await rd.destroy();
+    const flat = await PA2.compress(bigBytes, "max");
+    ok("pdf: maximum compression flattens pages, keeps page count, much smaller", (await PDFLib.PDFDocument.load(flat.bytes)).getPageCount() === 3 && flat.after < flat.before * 0.5, `${flat.before} → ${flat.after}`);
+    const textOnly = await PDFLib.PDFDocument.create(); textOnly.addPage(W.Array.of(595, 842)).drawText("hello", { x: 50, y: 700 });
+    const tb = await textOnly.save(), tc = await PA2.compress(tb, "strong");
+    ok("pdf: never makes a file bigger (text-only PDF kept as it is)", tc.bytes === tb && /no images/.test(tc.note), tc.note);
+    }
+
+    // Automations (Tools) — lab report filler, browser port of legacy/Plant Automation
+    W.location.hash = "#/automate"; await sleep(500);
+    const am = W.RO.app.modules().find(m => m.id === "automate"), AR = am._ctx.root;
+    ok("automations: task list under Tools", $("page-title").textContent === "Automations" && /Tools/.test($("crumbs").textContent) && AR.querySelectorAll(".am-card").length >= 1);
+    W.location.hash = "#/automate/lab_report_filler"; await sleep(400);
+    ok("automations: form generated from the task fields", !!AR.querySelector('[data-file="pdfs"][webkitdirectory]') && !!AR.querySelector('[data-key="sheet_name"]') && AR.querySelector('[data-key="sheet_name"]').value === "Sheet1");
+    const fx = async n => new W.File([await (await W.fetch("tests/fixtures/lab/" + n)).arrayBuffer()], n.split("/").pop());
+    const labPdfs = []; for (const n of ["01-08.pdf", "13-08.pdf", "14-08.pdf", "x.pdf"]) labPdfs.push(await fx("pdf/" + n));
+    am.api.takeFiles("pdfs", labPdfs.concat([new W.File(["x"], "notes.txt")]));
+    am.api.takeFiles("xlsx", [await fx("monthly.xlsx")]);
+    ok("automations: 4 PDFs selected (non-PDF ignored)", /4 PDFs selected/.test(AR.querySelector('[data-count="pdfs"]').textContent));
+    await am.api.run();
+    for (let i = 0; i < 60 && !(am.api.last() && (am.api.last().result || am.api.last().error)); i++) await sleep(250);
+    const lr = am.api.last();
+    ok("automations: run → filled 2, skipped 2, errors 0", lr && lr.result && lr.result.filled === 2 && lr.result.skipped === 2 && lr.result.errors === 0, JSON.stringify(lr && (lr.result || lr.error)));
+    ok("automations: download offered + coloured log", !!AR.querySelector('[data-act="download"]') && AR.querySelectorAll(".am-line .tag").length === 4);
+    ok("automations: recent runs listed (this browser)", AR.querySelectorAll("table tbody tr").length >= 1);
 
     // narrow: drawer
     frame.style.width = "1000px"; W.dispatchEvent(new W.Event("resize")); await sleep(300);

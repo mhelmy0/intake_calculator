@@ -1,0 +1,86 @@
+<!DOCTYPE html><html><head><meta charset="utf-8"><title>lab filler tests</title></head><body>
+<pre id="out">running…</pre>
+<script src="../assets/vendor/pdfjs/pdf.min.js"></script>
+<script src="../assets/vendor/jszip/jszip.min.js"></script>
+<script>window.RO = window.RO || {}; pdfjsLib.GlobalWorkerOptions.workerSrc = "../assets/vendor/pdfjs/pdf.worker.min.js"; RO.pdftoolsLibs = async () => pdfjsLib;</script>
+<script src="../modules/automate/lab_filler.js"></script>
+<script>
+/* Lab report filler: browser port vs the ORIGINAL Python tool (pdfplumber + openpyxl).
+   Serve over HTTP and open /tests/lab_test.html            → synthetic fixtures (tests/fixtures/lab)
+   Real files:  /tests/lab_test.html?dir=../legacy/Plant%20Automation/samples   (after make_fixtures.py --samples) */
+const out = []; let fails = 0;
+const ok = (n, c, d = "") => { if (!c) fails++; out.push(`${c ? "PASS" : "FAIL"}  ${n}${c ? "" : "  -> " + d}`); };
+const DIR = new URLSearchParams(location.search).get("dir") || "fixtures/lab";
+const PDF_DIR = DIR === "fixtures/lab" ? DIR + "/pdf" : DIR;
+const get = async (p, type = "arrayBuffer") => { const r = await fetch(p); if (!r.ok) throw new Error(p + " " + r.status); return type === "json" ? r.json() : new Uint8Array(await r.arrayBuffer()); };
+const L = RO.labFiller;
+const errPrefix = l => l.replace(/failed to read PDF \(.*\)$/, "failed to read PDF (…)");
+async function cells(bytes, sheet) {
+  const wb = await L.openXlsx(bytes), ws = L.worksheet(wb, await L.sheetDoc(wb, sheet)), m = {};
+  for (let r = 1; r <= ws.maxRow; r++) for (let c = 1; c <= ws.maxCol; c++) { const v = ws.value(r, c); if (v !== null) m[L.colName(c) + r] = v; }
+  return m;
+}
+const norm = v => (v === "" ? null : v);           // openpyxl drops cells set to "" on save; both mean "no value"
+(async () => {
+  try {
+    const parseRef = await get(DIR + "/reference/parse.json", "json");
+    const runRef = await get(DIR + "/reference/run.json", "json");
+    // 1. PDF parsing — every file, same {date, data} as pdfplumber
+    const pdfs = [], cache = new Map();
+    const cached = b => cache.get(b) || L.parsePdf(b);          // each PDF is parsed once; runs reuse the result
+    for (const name of runRef.pdfs) {
+      const bytes = await get(PDF_DIR + "/" + encodeURIComponent(name));
+      pdfs.push({ name, bytes });
+      const ref = parseRef[name];
+      let mine;
+      const pr = L.parsePdf(bytes); cache.set(bytes, pr);
+      try { mine = await pr; } catch (e) { mine = { error: e.message }; }
+      if (ref.error) ok(`parse ${name}: unreadable like pdfplumber`, !!mine.error, JSON.stringify(mine));
+      else ok(`parse ${name}: date + 6 readings = pdfplumber`, !mine.error && mine.date === ref.date && JSON.stringify(mine.data) === JSON.stringify(ref.data),
+              `mine ${JSON.stringify(mine)} · ref ${JSON.stringify(ref)}`);
+    }
+    // 2. full runs (overwrite off / on) — counts, log and every cell of the written workbook
+    const xlsx = await get(DIR + "/" + (DIR === "fixtures/lab" ? "monthly.xlsx" : encodeURIComponent(runRef.xlsx)));
+    for (const [suffix, overwrite] of [["", false], ["_overwrite", true]]) {
+      const ref = suffix ? await get(DIR + "/reference/run_overwrite.json", "json") : runRef;
+      const log = [];
+      const res = await L.run({ pdfs, xlsx: { name: ref.xlsx, bytes: xlsx.slice() }, sheet_name: ref.sheet, overwrite }, m => log.push(m), cached);
+      ok(`run${suffix}: counts = Python ${JSON.stringify(ref.result)}`, JSON.stringify(res.result) === JSON.stringify(ref.result), JSON.stringify(res.result));
+      const mineLog = log.map(errPrefix).map(l => l.replace(/^Saved .*/, "Saved <xlsx>")), refLog = ref.log.map(errPrefix);
+      ok(`run${suffix}: log lines = Python (order and text)`, JSON.stringify(mineLog) === JSON.stringify(refLog), JSON.stringify(mineLog.filter((l, i) => l !== refLog[i])));
+      if (ref.result.filled) {
+        const a = await cells(res.output, ref.sheet), b = await cells(await get(DIR + `/reference/filled${suffix}.xlsx`), ref.sheet);
+        const keys = [...new Set(Object.keys(a).concat(Object.keys(b)))];
+        const diff = keys.filter(k => JSON.stringify(norm(a[k] ?? null)) !== JSON.stringify(norm(b[k] ?? null)));
+        ok(`run${suffix}: every cell = openpyxl output (${keys.length} cells)`, diff.length === 0, diff.slice(0, 8).map(k => `${k}: ${JSON.stringify(a[k])} vs ${JSON.stringify(b[k])}`).join("; "));
+        if (!suffix && DIR === "fixtures/lab") {
+          const zip = await JSZip.loadAsync(res.output), sx = await zip.file("xl/worksheets/sheet1.xml").async("string");
+          ok("workbook keeps merged cells, conditional format and formula", /<mergeCell ref="A1:M1"/.test(sx) && /conditionalFormatting/.test(sx) && /AVERAGE\(B4:B34\)/.test(sx) && !!zip.file("xl/worksheets/sheet2.xml"));
+          ok("numbers written as numbers, text as text (01-08 turbidity '<0.1')", typeof a.B4 === "number" && a.F4 === "<0.1" && a.L4 === "N.D" && a.G5 === 30 && a.M5 === 10, JSON.stringify([a.B4, a.F4, a.L4, a.G5, a.M5]));
+          // 3. second run on the filled workbook: nothing new, nothing to save
+          const log2 = [];
+          const r2 = await L.run({ pdfs, xlsx: { name: "x.xlsx", bytes: res.output }, sheet_name: "Sheet1", overwrite: false }, m => log2.push(m), cached);
+          ok("re-run with overwrite off: filled 0, no output, 'Nothing to save'", r2.result.filled === 0 && r2.output === null && log2[1] === "Nothing to save - no rows were filled.", JSON.stringify(r2.result));
+        }
+      }
+    }
+    if (DIR === "fixtures/lab") {
+      // 4. fatal errors (legacy PRD §3.8)
+      const fatal = async (inp, re) => { try { await L.run(Object.assign({ pdfs, xlsx: { name: "m.xlsx", bytes: xlsx.slice() }, sheet_name: "Sheet1" }, inp), () => {}, cached); return "no error"; } catch (e) { return re.test(e.message) ? true : e.message; } };
+      let r;
+      ok("fatal: missing sheet lists the sheets", (r = await fatal({ sheet_name: "Aug" }, /^Sheet "Aug" not found\. Available: Sheet1, Notes$/)) === true, r);
+      ok("fatal: no PDFs", (r = await fatal({ pdfs: [{ name: "a.txt", bytes: new Uint8Array(1) }] }, /^No PDF files found in that folder\.$/)) === true, r);
+      ok("fatal: sheet without a Date header", (r = await fatal({ sheet_name: "Notes" }, /Could not find a header cell containing "Date"/)) === true, r);
+      ok("blank sheet name means Sheet1", (r = await fatal({ sheet_name: "  " }, /x/)) === "no error", r);
+      // 5. number parsing = Python float()
+      const tn = await get(DIR + "/reference/tonum.json", "json");
+      const bad = tn.filter(([s, py]) => py !== null && JSON.stringify(L.toNum(s)) !== JSON.stringify(py));
+      ok(`number parsing = Python float() (${tn.length} cases; nan / inf written as text)`, bad.length === 0, JSON.stringify(bad.map(([s, py]) => [s, py, L.toNum(s)])));
+      ok("dates: D.M.YYYY accepted, impossible dates rejected", JSON.stringify([L.parseDate(" 1.8.2026 "), L.parseDate("31.02.2026"), L.parseDate("14/08/2026")]) === JSON.stringify([{ y: 2026, m: 8, d: 1 }, null, null]));
+    }
+  } catch (e) { fails++; out.push("EXCEPTION " + e.stack); }
+  out.unshift(`=== ${fails} failure(s) ===`);
+  document.getElementById("out").textContent = out.join("\n");
+  document.title = "DONE";
+})();
+</script></body></html>

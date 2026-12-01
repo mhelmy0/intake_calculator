@@ -1,0 +1,14 @@
+{% extends "base.html" %}
+{% block title %}Plant Automation - Tasks{% endblock %}
+{% block content %}
+<h1>Automations</h1>
+<p class="muted">Pick a task to run. New automations will show up here as they're added.</p>
+<div class="task-grid">
+  {% for task in tasks %}
+  <a class="task-card" href="{{ url_for('task_form', task_id=task.id) }}">
+    <h2>{{ task.name }}</h2>
+    <p>{{ task.description }}</p>
+  </a>
+  {% endfor %}
+</div>
+{% endblock %}

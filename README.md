@@ -30,13 +30,24 @@ A modular web app for RO plant work — design calculations today; inspection, c
 | Libraries › Fittings · Pumps · Equipment · Recommended values | `#/libraries/fittings` … |
 | Tools › Line velocity · Fluid properties | `#/tools/velocity`, `#/tools/fluid` |
 | Tools › PDF toolkit | `#/pdftools` |
+| Tools › Automations — Lab report → Excel filler | `#/automate`, `#/automate/lab_report_filler` |
 | Tools › Pipeline design — Profile · Segments & fittings · Hydraulics · Pressures & valves · Surge & class · Diameter comparison · Calculation steps | `#/pipeline/profile` … `#/pipeline/steps` |
 | Admin › Users & roles (admin) | `#/libraries/users` |
 | Roadmap pages | `#/soon/<id>` |
 
 **Pipeline design** (PRD §8A, equations.md §5A): any single line along a surveyed profile. Paste the profile from Excel or import a CSV (template on the page); pipe level = ground − cover − OD/2 unless typed. Pumped mode gives the required inlet pressure / pump TDH, gravity mode the capacity and margin. Air valves and drains are flagged at high / low points unless the line is marked *Submerged*. **Send to Intake** copies the line into the Intake gravity line or discharge main (pump-local piping kept) with its profile.
 
-**PDF toolkit** (browser port of `legacy/pdf_modifier`): merge PDFs, reorder pages by drag and drop, rotate, delete, extract the selected pages, and split to single pages (.zip).
+**Automations** (browser port of `legacy/Plant Automation`, spec in its `PRD.md`): the task pattern of the old app (fields → generated form → `run(params, log)`).
+- **First task: Lab report → Excel filler.** Choose the daily lab PDFs (or a month folder) and the monthly workbook. It fills the matching date rows (Old / New Jabal: PH, TDS, FRC, conductivity, turbidity, temperature) and offers the filled copy as a download.
+- **Identical results to the Python tool, quirks included.** PDF tables are read with a re-implementation of pdfplumber's ruled-table finder on pdf.js. The `.xlsx` is patched in place with JSZip, following openpyxl's reading rules, so formulas, merged cells, charts and conditional formats survive.
+- Nothing is uploaded, and guests can use it.
+
+**PDF toolkit** (browser port of `legacy/pdf_modifier`): merge PDFs **and images**, reorder pages by drag and drop, rotate, delete, extract the selected pages, split to single pages (.zip), and **compress**.
+- **Images** (JPG, PNG, WebP, GIF, BMP) become pages. Placement: A4 fit with margin, A4 full page, Letter, or image size at 150 dpi. Phone photos are turned upright using their EXIF orientation.
+- **Compression:**
+  - **Light / Strong:** re-encode the embedded JPEG and 8-bit RGB / gray images (≤ 2000 px at 80 % or ≤ 1400 px at 60 %). Text and vector graphics stay sharp and selectable.
+  - **Maximum:** turn every page into a JPEG at 110 dpi. This gives the smallest file, but the text is no longer selectable.
+  - The size before and after is reported. A file is never made bigger.
 - Files are read and built **in the browser** with pdf-lib 1.17.1 and pdf.js 3.11.174, bundled in `assets/vendor/` (MIT / Apache-2.0) and loaded on first use. Nothing is uploaded and no Python is needed; it works for guests and offline.
 - pdf.js runs with `isEvalSupported: false` (mitigation for CVE-2024-4367).
 
@@ -92,7 +103,7 @@ assets/js/core/
   svgchart · ui · authui · fluidui · nav · app              charts, widgets, sign-in, nav map, shell
 modules/home, intake, pipeline, buoyancy, bom, pretreat (*_calc.js = calculations, *.js = pages), libraries, tools
 legacy/                     original intake page (regression baseline), buoyancy Python apps, v1 pipeline module, pdf_modifier (Flask original of the PDF toolkit)
-assets/vendor/              pdf-lib, pdf.js (pinned, with licences)
+assets/vendor/              pdf-lib, pdf.js, JSZip (pinned, with licences)
 tests/                      engine_test.html, ui_test.html, api_test.py
 ```
 
@@ -101,7 +112,8 @@ tests/                      engine_test.html, ui_test.html, api_test.py
 | Test | How to run | Checks |
 | --- | --- | --- |
 | `tests/engine_test.html` | open in a browser (file:// is fine) | 137: equations, K rules, pump fit, sizing, units, pipeline profile / HGL / capacity / parsing, buoyancy (incl. the legacy re-run case), BOM counting, pretreatment (DAF, settling, media / L/dₑ, bag, cartridge, dosing), **regression vs `legacy/intake_calc_original.html`** |
-| `tests/ui_test.html` | serve over HTTP (`php -S 127.0.0.1:8099 -t .`) and open `/tests/ui_test.html` | 94: shell, Intake, Pipeline design, Supports & buoyancy, BOM, Pretreatment, Equipment and PDF toolkit flows (REC, units, paste, send to Intake, block sizing, sources, palette, drawer, drafts, …) |
+| `tests/ui_test.html` | serve over HTTP (`php -S 127.0.0.1:8099 -t .`) and open `/tests/ui_test.html` | 111: shell, Intake, Pipeline design, Supports & buoyancy, BOM, Pretreatment, Equipment, PDF toolkit and Automations flows (REC, units, paste, send to Intake, block sizing, sources, palette, drawer, drafts, …) |
+| `tests/lab_test.html` | serve over HTTP and open `/tests/lab_test.html` | 27: lab report filler vs the **original Python tool**: pdfplumber parse of every fixture PDF, run counts, log lines and every workbook cell (overwrite off / on), fatal errors, Python `float()` parity. Fixtures + reference from `python tests/fixtures/lab/make_fixtures.py`; real files: `make_fixtures.py --samples "legacy/Plant Automation/samples"`, then `?dir=../legacy/Plant%20Automation/samples` |
 | `tests/api_test.py` | against a **test database** (see its header) | 69: auth, roles, CSRF, throttling, imports, approvals, pumps, equipment list |
 
 ## Adding a page
